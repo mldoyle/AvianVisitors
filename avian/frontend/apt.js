@@ -9683,9 +9683,17 @@
     // page is open. Scoped postcards therefore fetch fresh detections each
     // time; only the immutable station-wide view uses the species cache.
     var cacheSpecies = !window.BirdAlertStation && educatorSpeciesCacheAllowed(speciesScope);
+    var detailParams = { sci: sci };
+    if (window.BirdAlertStation) {
+      var linkParams = new URLSearchParams(location.search);
+      var recording = linkParams.get('recording');
+      if (linkParams.get('bird') === sci && /^[1-9][0-9]{0,17}$/.test(recording || '')) {
+        detailParams.recording = recording;
+      }
+    }
     var loadSpecies = cacheSpecies && SPECIES_CACHE[speciesCacheKey]
       ? Promise.resolve(SPECIES_CACHE[speciesCacheKey])
-      : scopedFetchJson('species', { sci: sci }, speciesRequest).then(function (j) {
+      : scopedFetchJson('species', detailParams, speciesRequest).then(function (j) {
         if (speciesRequest.generation !== educatorScopeGeneration) throw new Error('stale educator scope');
         if (cacheSpecies) SPECIES_CACHE[speciesCacheKey] = j;
         return j;
@@ -9733,6 +9741,12 @@
         }).join('')
         : '<li class="rec-empty">No recordings yet.</li>';
       document.getElementById('modalRecordings').scrollTop = 0;
+      if (detailParams.recording) {
+        settlePostcardPanels('recordings');
+        var linkedRow = document.querySelector('#modalRecordings [data-detection="' + detailParams.recording + '"]');
+        if (linkedRow) setRecordingExpanded(linkedRow, true);
+        else document.getElementById('modalCorrectionStatus').textContent = 'This recording is no longer available.';
+      }
     }).catch(function () {
       if (contentRequest !== POSTCARD_CONTENT_REQUEST) return;
       document.getElementById('modalRecordings').innerHTML = '<li class="rec-empty">Failed to load recordings.</li>';

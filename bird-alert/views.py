@@ -57,11 +57,13 @@ class VisitorViews:
         sci = self.params['sci']
         limit = bounded(self.params, 'limit', 500, 1000)
         offset = bounded(self.params, 'offset', 0, 2**31-1, 0)
+        focus = bounded(self.params, 'recording', 0, 2**63-1, 0)
         summary = self.rows("""SELECT com, count(*) AS total, min(stamp) AS first_seen,
             max(stamp) AS last_seen, max(score) AS best_conf FROM local WHERE sci=:sci""", sci=sci)[0]
         detections = self.rows("""SELECT id AS detection_id, day AS d, time(stamp) AS t,
             id || '.wav' AS file, score AS conf FROM local WHERE sci=:sci
-            ORDER BY heard DESC, id DESC LIMIT :limit OFFSET :offset""", sci=sci, limit=limit, offset=offset)
+            ORDER BY (id=:focus) DESC, heard DESC, id DESC LIMIT :limit OFFSET :offset""",
+            sci=sci, focus=focus, limit=limit, offset=offset)
         return dict(sci=sci, summary=summary, detections=detections,
                     page=dict(limit=limit, offset=offset, returned=len(detections)))
 

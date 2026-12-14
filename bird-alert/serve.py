@@ -85,6 +85,15 @@ class Station:
                 ORDER BY heard DESC,id DESC LIMIT 100""", dict(window(hours, self.worker.PROFILE), sci=sci))
             return [dict(row) for row in rows]
 
+    def alert_candidates(self):
+        # One recent qualifying clip per species. Return its own score and recording ID together.
+        with closing(self.connect()) as db:
+            rows = db.execute(EVENTS + """, qualifying AS (
+                SELECT *, row_number() OVER (PARTITION BY sci ORDER BY heard DESC, id DESC) AS rank
+                FROM events WHERE score>=0.85
+            ) SELECT sci, com, id, heard, score FROM qualifying WHERE rank=1""", window(1, self.worker.PROFILE))
+            return [dict(row) for row in rows]
+
     def recording(self, detection, sci=None):
         with closing(self.connect()) as db:
             eligible = db.execute(EVENTS + "SELECT id FROM events WHERE id=:id AND (:sci IS NULL OR sci=:sci)",
@@ -154,6 +163,8 @@ class Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         path = url.path
         query = parse_qs(url.query)
+        if path == "/api/alert-candidates":
+            return self.send_bytes(json.dumps(self.station.alert_candidates()).encode(), "application/json")
         if path in ("/api/recent", "/api/history"):
             requested = query.get("hours", ["24"])[0]
             if requested not in {str(n) for n in WINDOWS}:
