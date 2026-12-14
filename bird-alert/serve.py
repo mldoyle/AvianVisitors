@@ -15,6 +15,7 @@ import time
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
+from views import species_description, visitor_data
 
 HERE = Path(__file__).resolve().parent
 AVIAN = HERE.parent / "avian"
@@ -28,10 +29,13 @@ EVENTS = """WITH events AS (
       AND a.capture_time + d.start_s BETWEEN :since AND :now
 ) """
 GROUPED = EVENTS + """, ranked AS (
-    SELECT *, count(*) OVER (PARTITION BY sci) AS n,
+    SELECT *, sum(heard >= :period_start) OVER (PARTITION BY sci) AS n,
+           count(*) OVER (PARTITION BY sci) AS total, min(id) OVER (PARTITION BY sci) AS first_id,
            row_number() OVER (PARTITION BY sci ORDER BY heard DESC, id DESC) AS rank
     FROM events
-) SELECT sci, com, n, id, score, heard FROM ranked WHERE rank=1 ORDER BY n DESC, sci"""
+), species AS (
+    SELECT *, row_number() OVER (ORDER BY first_id) AS accession FROM ranked WHERE rank=1
+) SELECT sci, com, n, total, accession, id, score, heard FROM species WHERE n>0 ORDER BY n DESC, sci"""
 
 
 def slug(scientific):
@@ -48,6 +52,10 @@ class Station:
         self.root = root.resolve()
         self.database_uri = (self.root / "birdnet.sqlite3").as_uri() + "?mode=ro"
         self.worker = worker
+        # Keep the upstream page as the single source for all three views and the postcard.
+        html = (AVIAN / "frontend/index.html").read_bytes()
+        hooks = b'<link rel="stylesheet" href="./station.css?v=3"><script src="./station.js?v=3"></script>'
+        self.page = html.replace(b"</head>", hooks + b"</head>")
         self.tables = art if art else AVIAN / "frontend"
         self.images = (art / "illustrations") if art else AVIAN / "assets/illustrations"
         dims = json.loads((self.tables / "dims.json").read_bytes())
@@ -66,8 +74,9 @@ class Station:
         return db
 
     def recent(self, hours):
+        bounds = window(hours, self.worker.PROFILE)
         with closing(self.connect()) as db:
-            rows = db.execute(GROUPED, window(hours, self.worker.PROFILE))
+            rows = db.execute(GROUPED, dict(bounds, since=0, period_start=bounds["since"]))
             return [dict(row, art=slug(row["sci"]) in self.species) for row in rows]
 
     def history(self, sci, hours):
@@ -76,10 +85,10 @@ class Station:
                 ORDER BY heard DESC,id DESC LIMIT 100""", dict(window(hours, self.worker.PROFILE), sci=sci))
             return [dict(row) for row in rows]
 
-    def recording(self, detection):
+    def recording(self, detection, sci=None):
         with closing(self.connect()) as db:
-            eligible = db.execute(EVENTS + "SELECT id FROM events WHERE id=:id",
-                                  dict(window(1000000, self.worker.PROFILE), id=detection)).fetchone()
+            eligible = db.execute(EVENTS + "SELECT id FROM events WHERE id=:id AND (:sci IS NULL OR sci=:sci)",
+                                  dict(window(1000000, self.worker.PROFILE), id=detection, sci=sci)).fetchone()
             if eligible is None:
                 raise FileNotFoundError()
             with TemporaryDirectory() as temp:
@@ -153,11 +162,43 @@ class Handler(BaseHTTPRequestHandler):
             result = (self.station.recent(hours) if path == "/api/recent" else
                       self.station.history(query.get("sci", [""])[0], hours))
             return self.send_bytes(json.dumps(result).encode(), "application/json")
+        params = {key: values[0] for key, values in query.items()}
+        if path == "/avian/api/birdnet-api.php":
+            if "edu" in params:
+                return self.send_error(404)
+            try:
+                data = visitor_data(self.station, EVENTS, params)
+            except (KeyError, OverflowError, ValueError):
+                return self.send_error(400)
+            return self.send_bytes(json.dumps(data).encode(), "application/json")
+        if path == "/avian/api/recording.php":
+            file = params.get("file", "")
+            detection = params.get("detection", "")
+            number = re.fullmatch(r"([1-9][0-9]{0,17})\.wav", file)
+            if file and (not number or detection and detection != number[1]):
+                return self.send_error(404)
+            key = number[1] if number else detection
+            if "edu" in params or not re.fullmatch(r"[1-9][0-9]{0,17}", key):
+                return self.send_error(404)
+            return self.send_bytes(self.station.recording(int(key), params.get("sci")), "audio/wav", media=True)
+        if path == "/avian/api/cutout.php":
+            pose = params.get("pose", "1")
+            key = slug(params.get("sci", "")) + ("-2" if pose == "2" else "")
+            if pose not in ("1", "2") or key not in self.station.poses:
+                return self.send_error(404)
+            return self.static(self.station.images / (key + ".png"))
+        if path == "/avian/api/wiki.php":
+            sci = params.get("sci", "")
+            if not sci or not self.station.history(sci, 1000000):
+                return self.send_error(404)
+            return self.send_bytes(json.dumps(species_description(sci)).encode(), "application/json")
         recording = re.fullmatch(r"/calls/([1-9][0-9]{0,17})\.wav", path)
         if recording:
             return self.send_bytes(self.station.recording(int(recording[1])), "audio/wav", media=True)
         if path in ("/", "/index.html"):
-            return self.static(HERE / "index.html")
+            return self.send_bytes(self.station.page, "text/html; charset=utf-8")
+        if path == "/favicon.png":
+            return self.static(AVIAN / "assets/favicon.png")
         if path in ("/station.js", "/station.css"):
             return self.static(HERE / path[1:])
         if path in ("/dims.json", "/masks.json"):
@@ -165,7 +206,10 @@ class Handler(BaseHTTPRequestHandler):
         art = re.fullmatch(r"/illustrations/([a-z0-9-]+)\.png", path)
         if art and art[1] in self.station.poses:
             return self.static(self.station.images / (art[1] + ".png"))
-        if path in ("/apt.js", "/styles.css", "/nest.webp", "/grain.png", "/fonts/Caveat.ttf"):
+        stamp_asset = re.fullmatch(
+            r"/(?:stamps|stamp-batch-(?:root|[abc]))\.(?:js|css)|/fonts/stamp/[a-z0-9-]+\.woff2"
+            r"|/assets/stamp/[a-z0-9-]+\.(?:png|jpg)", path)
+        if stamp_asset or path in ("/apt.js", "/styles.css", "/bundle-ui.js", "/bundles.css", "/stats-press.png", "/nest.webp", "/nest-eggs.webp", "/grain.png", "/fonts/Caveat.ttf"):
             return self.static(AVIAN / "frontend" / path[1:])
         self.send_error(404)
 

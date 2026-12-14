@@ -3,6 +3,7 @@ Description=Avian Visitors collage for Bird Alert
 After=birdnet-worker.service
 
 [Service]
+Environment=TZ=America/Toronto
 ExecStart=%h/bird-alert/worker/.venv/bin/python %h/bird-alert/collage/bird-alert/serve.py
 Restart=on-failure
 RestartSec=5

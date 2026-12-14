@@ -165,7 +165,7 @@
   }
   // Resolve the saved sheet before routing so refreshes land directly on
   // the view the visitor left, without briefly replaying the default view.
-  var currentView = window.BirdAlert ? 0 : readSavedView();
+  var currentView = readSavedView();
   function go(i, options) {
     options = options || {};
     i = Math.max(0, Math.min(2, i));
@@ -177,6 +177,7 @@
     if (options.persist !== false) writeLS(VIEW_STORAGE_KEY, String(i));
     views.style.transform = 'translateX(-' + (i * 100) + '%)';
     btns.forEach(function (b, j) { b.setAttribute('aria-current', j === i ? 'true' : 'false'); });
+    if (window.BirdAlertStation) Array.from(views.children).forEach(function (view, j) { view.inert = j !== i; });
     syncPill(slider);
     setTitleForView(i);
     requestAnimationFrame(syncCompactHeader);
@@ -654,7 +655,7 @@
     resetScopedDataCaches();
     if (options.refresh !== false && typeof refreshAll === 'function') refreshAll(true);
   }
-  if (!window.BirdAlert) initializeEducatorScopeFromUrl();
+  if (!window.BirdAlertStation) initializeEducatorScopeFromUrl();
   function adoptEducatorScope(payload, requestScopeId, generation) {
     if (generation !== educatorScopeGeneration) return false;
     var returned = educatorScopeFromPayload(payload, requestScopeId);
@@ -1372,7 +1373,7 @@
       return Promise.reject(new Error('selected bundle identity is invalid'));
     }
     var q = '?v=' + TABLE_VERSION + (bust ? '&t=' + Date.now() : '');
-    var load = window.BirdAlert ? legacyIncludedTables(bust, expected) : fetch('./avian/api/bundle-assets.php' + q, {
+    var load = window.BirdAlertStation ? legacyIncludedTables(bust, expected) : fetch('./avian/api/bundle-assets.php' + q, {
       method: 'GET', credentials: 'same-origin', cache: bust ? 'no-store' : 'default'
     }).then(function (response) {
       if (response.status === 404) {
@@ -1486,7 +1487,6 @@
   }
 
   function defaultCutoutSrc(sci, pose, version, commonName) {
-    if (window.BirdAlert) return './illustrations/' + slugify(sci) + (+pose === 2 ? '-2' : '') + '.png';
     var base = './avian/api/cutout.php?sci=' + encodeURIComponent(sci);
     var species = (typeof DATA !== 'undefined' && DATA && DATA.lifelist && DATA.lifelist.species) || [];
     var sp = species
@@ -3549,15 +3549,12 @@
     if (tip) tip.setAttribute('aria-hidden', 'true');
   });
   collage.addEventListener('click', function (ev) {
-    if (window.BirdAlert && ev.detail === 0) {
-      var tile = ev.target.closest('.gtile');
-      if (tile) window.BirdAlert.listen(tile.dataset.sci);
-      return;
-    }
-    var hit = maskHitTest(ev.clientX, ev.clientY);
-    if (!hit) return;
-    if (window.BirdAlert) return window.BirdAlert.listen(hit.data.sci);
-    location.hash = '#sci=' + encodeURIComponent(hit.data.sci);
+    // Keyboard activation has no pointer coordinates for the silhouette hit test.
+    var tile = ev.detail === 0 && ev.target.closest('.gtile');
+    var hit = tile ? null : maskHitTest(ev.clientX, ev.clientY);
+    var sci = tile ? tile.dataset.sci : hit && hit.data.sci;
+    if (!sci) return;
+    location.hash = '#sci=' + encodeURIComponent(sci);
     go(2);
   });
 
@@ -3597,7 +3594,7 @@
     clearTimeout(rTimer);
     rTimer = setTimeout(function () {
       renderCollageFromData();
-      if (!window.BirdAlert) drawHistograms();
+      drawHistograms();
     }, 120);
   });
 
@@ -3656,18 +3653,6 @@
     hourly: null,       // ./avian/api/birdnet-api.php?action=hourly (species-by-hour ledger, one day)
     calendar: null,     // ./avian/api/birdnet-api.php?action=calendar (dates with detections)
   };
-
-  // The Nano station supplies committed detections and owns recording playback.
-  // Leave the Pi views and their administration endpoints to the original installer.
-  if (window.BirdAlert) {
-    window.BirdAlert.start(function () { return currentHours; }, function (birds, animate) {
-      DATA.recent = { species: birds.filter(function (bird) { return bird.art; }) };
-      EMPTY_WINDOW_COPY = birds.length && !DATA.recent.species.length
-        ? 'artwork pending · choose a bird under Recordings' : 'no detections heard in this window';
-      renderCollageFromData(animate);
-    });
-    return;
-  }
 
   // Derived chart arrays, backfilled so 30 buckets always exist.
   var STATS = {
@@ -3826,9 +3811,9 @@
       var n = +s.n || 0;
       var bottomPct = (n / maxN) * SPAN * 100;   // square height = quantity
       cols += ''
-        + '<div class="stats-tl-col" data-sci="' + s.sci + '" style="left:' + centerPct.toFixed(3) + '%;width:' + colW.toFixed(2) + 'px">'
+        + '<div class="stats-tl-col" data-sci="' + escHtml(s.sci) + '" style="left:' + centerPct.toFixed(3) + '%;width:' + colW.toFixed(2) + 'px">'
         + '<div class="stats-tl-square" style="bottom:' + bottomPct.toFixed(1) + '%;width:' + sq.toFixed(1) + 'px;height:' + sq.toFixed(1) + 'px"></div>'
-        + '<div class="stats-tl-label" style="bottom:calc(' + bottomPct.toFixed(1) + '% + ' + (sq + LABEL_GAP) + 'px)"><span class="com">' + (s.com || s.sci) + '</span><span class="sci">' + s.sci + '</span></div>'
+        + '<div class="stats-tl-label" style="bottom:calc(' + bottomPct.toFixed(1) + '% + ' + (sq + LABEL_GAP) + 'px)"><span class="com">' + escHtml(s.com || s.sci) + '</span><span class="sci">' + escHtml(s.sci) + '</span></div>'
         + '</div>';
       var showStamp = (i % stride === 0) || (i === C - 1);
       var lab = showStamp ? fmtTs(parseTs(s.last_seen)) : '';
@@ -7096,6 +7081,7 @@
   // The first request decides whether this browser needs the station password.
   // Until it resolves, the drawer remains in its neutral locked state.
   function tryAutoUnlock() {
+    if (window.BirdAlertStation) return Promise.resolve();
     var probeGeneration = ++adminUnlockProbeGeneration;
     return fetch('./avian/api/menu.php', { credentials: 'same-origin' }).then(function (r) {
       if (probeGeneration !== adminUnlockProbeGeneration) return;
@@ -9696,7 +9682,7 @@
     // Active captures and folders containing an open capture grow while the
     // page is open. Scoped postcards therefore fetch fresh detections each
     // time; only the immutable station-wide view uses the species cache.
-    var cacheSpecies = educatorSpeciesCacheAllowed(speciesScope);
+    var cacheSpecies = !window.BirdAlertStation && educatorSpeciesCacheAllowed(speciesScope);
     var loadSpecies = cacheSpecies && SPECIES_CACHE[speciesCacheKey]
       ? Promise.resolve(SPECIES_CACHE[speciesCacheKey])
       : scopedFetchJson('species', { sci: sci }, speciesRequest).then(function (j) {
