@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Heard Recently · Bird Alert</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="styles.css"><link rel="stylesheet" href="station.css">
+<script defer src="station.js"></script><script defer src="apt.js"></script>
+</head><body>
+<header class="top"><div class="window-pick" id="winPick" role="group" aria-label="Detection period">
+<i class="seg-pill" aria-hidden="true"></i>
+<button type="button" data-h="1">1H</button><button type="button" data-h="12">12H</button>
+<button type="button" data-h="24" aria-current="true">24H</button><button type="button" data-h="168">7D</button><button type="button" data-h="1000000">ALL</button>
+</div></header>
+<main class="stage"><header class="static-head"><p class="pre">Bird Alert</p><h1 id="staticTitle">Heard Recently</h1></header>
+<div class="views" id="views"><section class="view" id="v0" aria-label="Bird collage"><div class="gcollage" id="collage"></div></section></div></main>
+<footer id="slider" class="station-bar"><label><span>Recordings</span> <select id="birds" aria-label="Choose a detected species"><option value="">Choose a bird</option></select></label>
+<span id="status" role="status">Listening for detections…</span><a href="https://github.com/Twarner491/AvianVisitors">Avian Visitors ↗</a></footer>
+<dialog id="player" aria-labelledby="bird-name">
+<button class="close-player" type="button" aria-label="Close recording">×</button>
+<img id="portrait" alt="" hidden>
+<div class="record"><small>BirdNET suggestion · unreviewed</small><h2 id="bird-name"></h2><p id="scientific"></p>
+<label for="calls">Nano recording</label><select id="calls"></select>
+<audio controls preload="metadata" aria-label="Play Nano recording"></audio><p id="play-status" role="status"></p></div>
+</dialog>
+</body></html>

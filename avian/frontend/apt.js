@@ -165,7 +165,7 @@
   }
   // Resolve the saved sheet before routing so refreshes land directly on
   // the view the visitor left, without briefly replaying the default view.
-  var currentView = readSavedView();
+  var currentView = window.BirdAlert ? 0 : readSavedView();
   function go(i, options) {
     options = options || {};
     i = Math.max(0, Math.min(2, i));
@@ -654,7 +654,7 @@
     resetScopedDataCaches();
     if (options.refresh !== false && typeof refreshAll === 'function') refreshAll(true);
   }
-  initializeEducatorScopeFromUrl();
+  if (!window.BirdAlert) initializeEducatorScopeFromUrl();
   function adoptEducatorScope(payload, requestScopeId, generation) {
     if (generation !== educatorScopeGeneration) return false;
     var returned = educatorScopeFromPayload(payload, requestScopeId);
@@ -1372,7 +1372,7 @@
       return Promise.reject(new Error('selected bundle identity is invalid'));
     }
     var q = '?v=' + TABLE_VERSION + (bust ? '&t=' + Date.now() : '');
-    var load = fetch('./avian/api/bundle-assets.php' + q, {
+    var load = window.BirdAlert ? legacyIncludedTables(bust, expected) : fetch('./avian/api/bundle-assets.php' + q, {
       method: 'GET', credentials: 'same-origin', cache: bust ? 'no-store' : 'default'
     }).then(function (response) {
       if (response.status === 404) {
@@ -1486,6 +1486,7 @@
   }
 
   function defaultCutoutSrc(sci, pose, version, commonName) {
+    if (window.BirdAlert) return './illustrations/' + slugify(sci) + (+pose === 2 ? '-2' : '') + '.png';
     var base = './avian/api/cutout.php?sci=' + encodeURIComponent(sci);
     var species = (typeof DATA !== 'undefined' && DATA && DATA.lifelist && DATA.lifelist.species) || [];
     var sp = species
@@ -3548,8 +3549,14 @@
     if (tip) tip.setAttribute('aria-hidden', 'true');
   });
   collage.addEventListener('click', function (ev) {
+    if (window.BirdAlert && ev.detail === 0) {
+      var tile = ev.target.closest('.gtile');
+      if (tile) window.BirdAlert.listen(tile.dataset.sci);
+      return;
+    }
     var hit = maskHitTest(ev.clientX, ev.clientY);
     if (!hit) return;
+    if (window.BirdAlert) return window.BirdAlert.listen(hit.data.sci);
     location.hash = '#sci=' + encodeURIComponent(hit.data.sci);
     go(2);
   });
@@ -3590,7 +3597,7 @@
     clearTimeout(rTimer);
     rTimer = setTimeout(function () {
       renderCollageFromData();
-      drawHistograms();
+      if (!window.BirdAlert) drawHistograms();
     }, 120);
   });
 
@@ -3649,6 +3656,18 @@
     hourly: null,       // ./avian/api/birdnet-api.php?action=hourly (species-by-hour ledger, one day)
     calendar: null,     // ./avian/api/birdnet-api.php?action=calendar (dates with detections)
   };
+
+  // The Nano station supplies committed detections and owns recording playback.
+  // Leave the Pi views and their administration endpoints to the original installer.
+  if (window.BirdAlert) {
+    window.BirdAlert.start(function () { return currentHours; }, function (birds, animate) {
+      DATA.recent = { species: birds.filter(function (bird) { return bird.art; }) };
+      EMPTY_WINDOW_COPY = birds.length && !DATA.recent.species.length
+        ? 'artwork pending · choose a bird under Recordings' : 'no detections heard in this window';
+      renderCollageFromData(animate);
+    });
+    return;
+  }
 
   // Derived chart arrays, backfilled so 30 buckets always exist.
   var STATS = {

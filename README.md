@@ -2,6 +2,8 @@
 
 *A live bird collage from your window.*
 
+This fork's `bird-alert-frontend` branch also runs the original collage against a Bird Alert Nano receiver and BirdNET worker. [Bird Alert setup, playback and regional artwork](bird-alert/README.md)
+
 See it running at [bird.onethreenine.net](https://bird.onethreenine.net).
 
 <img alt="avianvisitors collage" src="docs/thumb.png" />
